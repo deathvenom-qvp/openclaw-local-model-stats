@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  # Weekly against the newest OpenClaw, to learn early when the popover markup changes.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version this release was tested with, and the newest one.
+        openclaw: ["2026.12.8", "latest"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # No package needs its install scripts here, so none of them runs.
+      - run: npm ci --legacy-peer-deps --ignore-scripts
+      # npm treats OpenClaw, a peer dependency, as already installed and skips
+      # it, so it goes beside the project and is linked in, as for development.
+      - name: OpenClaw ${{ matrix.openclaw }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/openclaw" --ignore-scripts --no-audit --no-fund "openclaw@${{ matrix.openclaw }}"
+          ln -s "$RUNNER_TEMP/openclaw/node_modules/openclaw" node_modules/openclaw
+          node -p '"OpenClaw " + require("./node_modules/openclaw/package.json").version'
+      - run: npm run build
+      - name: Committed dist/ matches the source
+        run: |
+          git status --porcelain -- dist openclaw.plugin.json
+          test -z "$(git status --porcelain -- dist openclaw.plugin.json)"
+      # Unit tests, then a throwaway Gateway driven by the runner's Chrome.
+      - run: test/run.sh
+        env:
+          KEEP_SHOTS: ${{ runner.temp }}/results
+          KEEP_LOG: ${{ runner.temp }}/results/gateway.log
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-openclaw-${{ matrix.openclaw }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: ignore
+          retention-days: 14

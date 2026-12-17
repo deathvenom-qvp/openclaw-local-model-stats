@@ -1,0 +1,58 @@
+{
+  "id": "local-model-stats",
+  "name": "Local Model Stats",
+  "description": "Show the local model's speed and the GPU temperatures in the webchat context popover.",
+  "version": "0.2.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "providers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": [
+          "vllm"
+        ],
+        "description": "Model providers whose chats show the rows."
+      },
+      "metricsUrl": {
+        "type": "string",
+        "default": "http://127.0.0.1:8000/metrics",
+        "description": "Address of the model server's metrics: vLLM-style Prometheus text, or JSON with a list of requests. Empty hides the speed row."
+      },
+      "gpus": {
+        "type": "array",
+        "description": "Cards to show, in this order. Leave out to show every card that reports a temperature.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pci"
+          ],
+          "properties": {
+            "pci": {
+              "type": "string",
+              "pattern": "^([0-9a-fA-F]{4}:[0-9a-fA-F]{4}|(([0-9a-fA-F]{4}|[0-9a-fA-F]{8}):)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\\.[0-7])$",
+              "description": "The card's PCI address (0000:03:00.0 or 03:00.0) or its vendor:device ID (1002:744c)."
+            },
+            "label": {
+              "type": "string",
+              "description": "Row name. Defaults to the card's model name."
+            }
+          }
+        }
+      }
+    }
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/53c7224b4ff8e780/index.js",
+    "styles": [
+      "dist/control-ui/53c7224b4ff8e780/index.css"
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+.local-model-stats__table{grid-template-columns:minmax(0,1fr) auto}.local-model-stats__table [role=rowheader]{overflow:hidden;text-overflow:ellipsis}

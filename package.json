@@ -1,0 +1,55 @@
+{
+  "name": "openclaw-plugin-local-model-stats",
+  "version": "0.2.0",
+  "type": "module",
+  "private": true,
+  "description": "Show a local model's speed and the GPU temperatures in the OpenClaw webchat context popover.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deathvenom-qvp/openclaw-local-model-stats.git"
+  },
+  "homepage": "https://github.com/deathvenom-qvp/openclaw-local-model-stats#readme",
+  "bugs": {
+    "url": "https://github.com/deathvenom-qvp/openclaw-local-model-stats/issues"
+  },
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "gpu",
+    "temperature",
+    "nvidia",
+    "amd",
+    "vllm",
+    "local-llm"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node build.mjs",
+    "test": "test/run.sh"
+  },
+  "files": [
+    "dist",
+    "openclaw.plugin.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "openclaw": ">=2026.12.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.12.5"
+    },
+    "build": {
+      "openclawVersion": "2026.12.8"
+    }
+  }
+}

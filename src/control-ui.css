@@ -1,0 +1,11 @@
+/* The rows reuse the popover's own classes, so colours and type follow the
+   theme. Only the layout of this plugin's two-column table is set here. */
+.local-model-stats__table {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* A long card name is cut short instead of widening the popover. */
+.local-model-stats__table [role="rowheader"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

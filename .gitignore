@@ -1,0 +1,4 @@
+node_modules/
+# Written by `npm run build` for installing from a local folder.
+package/
+*.tgz

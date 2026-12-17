@@ -1,0 +1,2 @@
+# Built by `npm run build` and committed, so `openclaw plugins install git:...` works without a build step.
+dist/** linguist-generated=true
