@@ -1,4 +1,8 @@
+<a href="https://www.buymeacoffee.com/deathvenom_qvp"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="41" width="174"></a>
+
 # Local Model Stats for OpenClaw
+
+<p align="center"><img src="docs/img/vibe-coded.svg" alt="VIBE CODED TO THE MAX" width="720"></p>
 
 An [OpenClaw](https://github.com/openclaw/openclaw) plugin that adds the local
 model's speed and the temperature of every graphics card to the webchat's
@@ -48,13 +52,13 @@ Chats on other providers are unchanged, and nothing is read for them.
 ## Install
 
 ```sh
-openclaw plugins install git:github.com/deathvenom-qvp/openclaw-local-model-stats@v0.2.0 --force --accept-capabilities
+openclaw plugins install git:github.com/deathvenom-qvp/openclaw-local-model-stats@v0.2.1 --force --accept-capabilities
 ```
 
 OpenClaw warns before installing a plugin from outside ClawHub. In a terminal
 it asks whether to continue; `--force` confirms instead, and scripts and agents
 need it. Review the source before confirming. The repository includes the built
-plugin, so no build step is needed. Without `@v0.2.0` you get the newest
+plugin, so no build step is needed. Without `@v0.2.1` you get the newest
 `main` instead of the release.
 
 Then set `providers` to the providers whose chats should show the rows (see
