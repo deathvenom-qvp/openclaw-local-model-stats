@@ -123,7 +123,11 @@ function labelsOf(rows) {
     return `${name} #${seen.get(name)}`;
   });
 }
-var REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
+var REMOTE_DUMP = `if command -v flock >/dev/null 2>&1; then
+  exec 9>"/tmp/local-model-stats-$(id -u).lock"
+  flock -w 1 9 || { echo BUSY; exit 0; }
+fi
+for d in /sys/bus/pci/devices/*; do
   [ -e "$d/class" ] || continue
   case "$(cat "$d/class")" in 0x03*) ;; *) continue ;; esac
   a=\${d##*/}
@@ -134,7 +138,7 @@ var REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
   for hw in "$d"/hwmon/hwmon*; do
     [ -d "$hw" ] || continue
     for t in "$hw"/temp*_input; do
-      [ -f "$t" ] || continue
+      [ -e "$t" ] || continue
       n=\${t##*temp}; n=\${n%%_*}
       lbl=$(cat "$hw/temp\${n}_label" 2>/dev/null); lbl=\${lbl:--}
       v=-; [ "$st" = suspended ] || v=$(cat "$t" 2>/dev/null); v=\${v:--}
@@ -184,6 +188,7 @@ async function readRemote(options) {
     );
     child.stdin?.on("error", () => void 0).end(REMOTE_DUMP);
   });
+  if (stdout.startsWith("BUSY")) throw new Error(`ssh ${target}: an earlier read of the sensors has not finished`);
   const { cards: found, names } = parseRemoteDump(stdout);
   const entries = options.gpus.length > 0 ? pickCards(found, options.gpus, `on ${target}`) : found.filter((card) => card.sensors.length > 0 || card.driver === "nvidia").map((card) => ({ card }));
   const rows = entries.map(({ card, problem }) => {

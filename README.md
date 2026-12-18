@@ -116,7 +116,9 @@ runs one `ssh <target> sh -s` round trip per read, which dumps its display
 cards' hwmon sensors and its `amdgpu.ids` name list. The target must be
 reachable key-only (`BatchMode`), as in `~/.ssh/config`. Model names come from
 the remote machine's AMD list; NVIDIA cards there show a row without a
-temperature, because `nvidia-smi` only runs on the Gateway machine.
+temperature, because `nvidia-smi` only runs on the Gateway machine. A sensor
+read stuck in that machine's driver holds a lock (`flock`, in `/tmp`), so later
+reads say `An earlier read of the sensors has not finished` instead of piling up.
 
 ## How it works
 

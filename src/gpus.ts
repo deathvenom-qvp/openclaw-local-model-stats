@@ -192,8 +192,15 @@ function labelsOf(rows: { label?: string; model: string | null; address: string 
  * amdgpu.ids for the model names. `-` stands in for an empty field or a value
  * not read, so every line splits into fixed columns. A sleeping card's sensors
  * are listed but not read, so it is not woken.
+ * A read stuck in the driver outlives the killed ssh and keeps the lock, so
+ * later dumps answer BUSY instead of piling up behind it. A dump from another
+ * Gateway waits up to 1 s for the lock.
  */
-const REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
+const REMOTE_DUMP = `if command -v flock >/dev/null 2>&1; then
+  exec 9>"/tmp/local-model-stats-$(id -u).lock"
+  flock -w 1 9 || { echo BUSY; exit 0; }
+fi
+for d in /sys/bus/pci/devices/*; do
   [ -e "$d/class" ] || continue
   case "$(cat "$d/class")" in 0x03*) ;; *) continue ;; esac
   a=\${d##*/}
@@ -204,7 +211,7 @@ const REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
   for hw in "$d"/hwmon/hwmon*; do
     [ -d "$hw" ] || continue
     for t in "$hw"/temp*_input; do
-      [ -f "$t" ] || continue
+      [ -e "$t" ] || continue
       n=\${t##*temp}; n=\${n%%_*}
       lbl=$(cat "$hw/temp\${n}_label" 2>/dev/null); lbl=\${lbl:--}
       v=-; [ "$st" = suspended ] || v=$(cat "$t" 2>/dev/null); v=\${v:--}
@@ -263,6 +270,7 @@ async function readRemote(options: GpuOptions): Promise<Gpu[]> {
     // An ssh that quits before reading the dump fails this write (EPIPE); its exit, above, already says why.
     child.stdin?.on("error", () => undefined).end(REMOTE_DUMP);
   });
+  if (stdout.startsWith("BUSY")) throw new Error(`ssh ${target}: an earlier read of the sensors has not finished`);
   const { cards: found, names } = parseRemoteDump(stdout);
   const entries: { card: RemoteCard | null; choice?: GpuChoice; problem?: string }[] =
     options.gpus.length > 0 ? pickCards(found, options.gpus, `on ${target}`) : found.filter((card) => card.sensors.length > 0 || card.driver === "nvidia").map((card) => ({ card }));

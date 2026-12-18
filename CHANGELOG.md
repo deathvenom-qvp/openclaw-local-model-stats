@@ -7,7 +7,8 @@
   own. One `ssh <target> sh -s` round trip per read dumps the remote display
   cards' hwmon sensors and its `amdgpu.ids` name list. A sleeping card there is
   not woken, and an unreadable sensor shows as missing, as on the Gateway's
-  own machine.
+  own machine. A sensor read stuck there blocks new reads until it finishes,
+  instead of each poll leaving another stuck process behind.
 
 ## 0.2.0 (2026-12-17)
 

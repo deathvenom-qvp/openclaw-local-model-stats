@@ -175,6 +175,14 @@ const gone = remote({ gpuSsh: "gonebox" });
 for (let i = 0; i < 60; i++) await gone.get();
 await pause(100); process.off("uncaughtException", onUncaught);
 check("  ssh that quits before reading: no uncaught error", uncaught.length === 0, show(uncaught));
+// A sensor read that blocks there outlives the killed ssh; reads must not pile up behind it on that machine.
+const stuckFifo = machine.amd.folder + "/temp9_input"; execFileSync("mkfifo", [stuckFifo]);
+t = Date.now(); r = await remote().get(); took = Date.now() - t;
+check("  a sensor read that blocks there: given up after 5 s", r.gpuError === "ssh gpubox: no answer in 5 s" && took < 6500, `${took} ms ${show(r)}`);
+t = Date.now(); r = await remote().get(); took = Date.now() - t;
+check("  no new read starts there while it is blocked", r.gpuError === "ssh gpubox: an earlier read of the sensors has not finished" && took < 2500, `${took} ms ${show(r)}`);
+fs.writeFileSync(stuckFifo, "40000\n"); await pause(1000); fs.rmSync(stuckFifo); r = await remote().get();
+check("  until it has finished", same(card(r, AMD), amdCard()), show(r));
 
 check("providers default to vllm, speed on", same(await load(undefined).settings(), { ok: true, providers: ["vllm"], speed: true }));
 check("providers setting is used", same(await load({ providers: ["My-Server", " ollama "] }).settings(), { ok: true, providers: ["my-server", "ollama"], speed: true }));
