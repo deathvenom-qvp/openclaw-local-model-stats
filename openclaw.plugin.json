@@ -2,7 +2,7 @@
   "id": "local-model-stats",
   "name": "Local Model Stats",
   "description": "Show the local model's speed and the GPU temperatures in the webchat context popover.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -43,6 +43,16 @@
             }
           }
         }
+      },
+      "gpuSsh": {
+        "type": "string",
+        "default": "",
+        "description": "Read the cards over SSH from this machine (an SSH host or user@host) instead of the Gateway's own, for when the cards live elsewhere. Empty reads the Gateway machine."
+      },
+      "sshCommand": {
+        "type": "string",
+        "default": "ssh",
+        "description": "The ssh command used for gpuSsh."
       }
     }
   },

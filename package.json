@@ -1,6 +1,6 @@
 {
   "name": "openclaw-plugin-local-model-stats",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "private": true,
   "description": "Show a local model's speed and the GPU temperatures in the OpenClaw webchat context popover.",
@@ -39,7 +39,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "^7.0.2"
   },
   "openclaw": {
     "extensions": [

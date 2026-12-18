@@ -31,6 +31,10 @@ export type GpuOptions = {
   root: string;
   /** The nvidia-smi command. Only tests change it. */
   nvidiaSmi: string;
+  /** Read the cards over SSH from this machine instead of the Gateway's own. Empty reads locally. */
+  gpuSsh?: string;
+  /** The ssh command used for gpuSsh. Only tests change it. */
+  ssh?: string;
 };
 
 /** A display device (PCI class 0x03) as sysfs describes it. */
@@ -166,11 +170,134 @@ function labelsOf(rows: { label?: string; model: string | null; address: string 
   });
 }
 
+/* --- Reading the cards of another machine over SSH --- */
+
+/**
+ * The remote machine's dump: one CARD line per display device, one TEMP line
+ * per hwmon sensor, and IDS lines from amdgpu.ids for the model names.
+ * `-` stands in for an empty field so every line splits into fixed columns.
+ */
+const REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
+  [ -e "$d/class" ] || continue
+  case "$(cat "$d/class")" in 0x03*) ;; *) continue ;; esac
+  a=\${d##*/}
+  drv=-
+  [ -L "$d/driver" ] && drv=$(basename "$(readlink "$d/driver")")
+  st=$(cat "$d/power/runtime_status" 2>/dev/null); st=\${st:--}
+  echo "CARD $a $(cat "$d/vendor") $(cat "$d/device") $(cat "$d/revision") $drv $st"
+  for hw in "$d"/hwmon/hwmon*; do
+    [ -d "$hw" ] || continue
+    for t in "$hw"/temp*_input; do
+      [ -f "$t" ] || continue
+      n=\${t##*temp}; n=\${n%%_*}
+      lbl=$(cat "$hw/temp\${n}_label" 2>/dev/null); lbl=\${lbl:--}
+      echo "TEMP $a $n $lbl $(cat "$t" 2>/dev/null)"
+    done
+  done
+done
+grep -ihE '^[0-9a-f]{4},' /usr/share/libdrm/amdgpu.ids 2>/dev/null | sed 's/^/IDS /'
+`;
+
+type RemoteCard = { address: string; vendor: string; device: string; revision: string; driver: string; status: string; sensors: { label: string; value: string }[] };
+
+/** Parses the remote dump: cards with their sensors, and model names by chip:revision. */
+export function parseRemoteDump(text: string): { cards: RemoteCard[]; names: Map<string, string> } {
+  const cards = new Map<string, RemoteCard>();
+  const names = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const parts = line.trim().split(/\s+/u);
+    if (parts[0] === "CARD" && parts.length === 7) {
+      const [, address, vendor, device, revision, driver, status] = parts;
+      cards.set(address, { address: normalAddress(address) ?? address.toLowerCase(), vendor: hexOf(vendor), device: hexOf(device), revision: hexOf(revision), driver: driver === "-" ? "" : driver, status, sensors: [] });
+    } else if (parts[0] === "TEMP" && parts.length === 5) {
+      const [, address, index, label, value] = parts;
+      const card = cards.get(address);
+      if (card) {
+        const key = label.toLowerCase();
+        card.sensors.push({ label: SENSOR_NAMES[key] ?? (label === "-" ? `Sensor ${index}` : key.charAt(0).toUpperCase() + key.slice(1)), value });
+      }
+    } else if (parts[0] === "IDS") {
+      const match = /^IDS\s+([0-9a-f]{4}),\s*([0-9a-f]{2}),\s*(.+?)\s*$/iu.exec(line);
+      if (match) names.set(`${match[1].toLowerCase()}:${match[2].toLowerCase()}`, withoutMaker(match[3]));
+    }
+  }
+  return { cards: [...cards.values()], names };
+}
+
+const REMOTE_TIMEOUT_MS = 5000;
+
+/** One SSH round trip: the machine's display cards, their sensors and the name list. */
+async function readRemote(options: GpuOptions): Promise<Gpu[]> {
+  const target = options.gpuSsh ?? "";
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      options.ssh ?? "ssh",
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=accept-new", target, "sh", "-s"],
+      { maxBuffer: 1 << 18, timeout: REMOTE_TIMEOUT_MS, windowsHide: true },
+      (error, out, err) => {
+        if (!error) return resolve(String(out));
+        const said = `${out}\n${err}`.split("\n").map((line) => line.trim()).find(Boolean);
+        reject(new Error(`ssh ${target}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "ssh is not installed" : (said ?? error.message)}`));
+      },
+    );
+    child.stdin?.end(REMOTE_DUMP);
+  });
+  const { cards: found, names } = parseRemoteDump(stdout);
+  type Entry = { card: RemoteCard | null; problem?: string };
+  let entries: Entry[];
+  if (options.gpus.length === 0) {
+    entries = found.filter((card) => card.sensors.length > 0 || card.driver === "nvidia").map((card) => ({ card }));
+  } else {
+    const taken = new Set<string>();
+    entries = options.gpus.map((choice): Entry => {
+      const address = normalAddress(choice.pci);
+      const id = DEVICE_ID.exec(choice.pci.trim().toLowerCase());
+      if (!address && !id) return { card: null, problem: `"${choice.pci}" is neither a PCI address like 0000:03:00.0 nor an ID like 1002:744c` };
+      const card = found.find((other) => (address ? other.address === address : !taken.has(other.address) && other.vendor === id?.[1] && other.device === id?.[2]));
+      if (!card) return { card: null, problem: `No card ${choice.pci} on ${target}` };
+      taken.add(card.address);
+      return { card };
+    });
+  }
+  const rows = entries.map(({ card, problem }): Omit<Gpu, "label"> => {
+    if (!card) return { address: null, model: null, hottest: null, sensors: [], asleep: false, error: problem };
+    const base = { address: card.address, model: names.get(`${card.device}:${card.revision}`) ?? null, hottest: null, sensors: [] as Sensor[], asleep: false };
+    if (card.status === "suspended") return { ...base, asleep: true };
+    let sensors: Sensor[] = [];
+    let error: string | undefined;
+    if (card.sensors.length > 0) {
+      sensors = card.sensors.map(({ label, value }) => ({ label, value: degreesOf(value) }));
+    } else if (card.driver === "nvidia") {
+      error = "Its driver is nvidia, and nvidia-smi only runs on the Gateway machine";
+    } else {
+      error = card.driver ? `Its driver (${card.driver}) reports no temperature` : "No driver is using it";
+    }
+    const values = sensors.flatMap((sensor) => (sensor.value === null ? [] : [sensor.value]));
+    if (!error && values.length === 0) error = "Its sensors could not be read";
+    return { ...base, sensors, hottest: values.length > 0 ? Math.max(...values) : null, ...(error ? { error } : {}) };
+  });
+  const labels = labelsOf(rows.map((row, index) => ({ ...row, label: options.gpus[index]?.label, pci: options.gpus[index]?.pci })));
+  return rows.map((row, index) => ({ ...row, label: labels[index] }));
+}
+
+/** Remote reads share one in-flight SSH: a slow machine must not pile up sessions. */
+function remoteReader(options: GpuOptions): () => Promise<Gpu[]> {
+  let running: Promise<Gpu[]> | undefined;
+  return async () => {
+    if (running) return running;
+    running = readRemote(options).finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+}
+
 /**
  * Reads the cards' temperatures. Each call rescans the machine, so cards that
  * appear or lose their driver are noticed; model names are looked up once per card.
  */
 export function gpuReader(options: GpuOptions): () => Promise<Gpu[]> {
+  if (options.gpuSsh) return remoteReader(options);
   const models = new Map<string, string | null>();
   /** A nvidia-smi that has not exited. Another is not started next to it: a stuck driver would pile them up. */
   let smiRunning: ChildProcess | undefined;

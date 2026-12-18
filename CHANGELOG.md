@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-12-17)
+
+- New `gpuSsh` setting: read the cards' temperatures over SSH from another
+  machine (an SSH host or `user@host`) when they do not live in the Gateway's
+  own. One `ssh <target> sh -s` round trip per read dumps the remote display
+  cards' hwmon sensors and its `amdgpu.ids` name list; `sshCommand` and
+  `LOCAL_MODEL_STATS_GPU_SSH` / `LOCAL_MODEL_STATS_SSH` adjust the command.
+
 ## 0.2.0 (2026-12-17)
 
 - One row per graphics card instead of one card picked by PCI ID. By default

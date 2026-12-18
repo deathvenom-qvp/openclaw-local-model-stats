@@ -80,6 +80,8 @@ page afterwards.
 | `providers` | `["vllm"]` | Model providers whose chats show the rows, as in the provider part of `provider/model`. |
 | `metricsUrl` | `http://127.0.0.1:8000/metrics` | The model server's metrics. `""` hides the speed row. |
 | `gpus` | every card that reports a temperature | The cards to show, in this order, each as `{ "pci": ..., "label": ... }`. |
+| `gpuSsh` | `""` | Read the cards over SSH from this machine (an SSH host or `user@host`) instead of the Gateway's own, for when the cards live elsewhere. |
+| `sshCommand` | `"ssh"` | The ssh command used for `gpuSsh`. |
 
 Each `gpus` entry names a card by its PCI address (`0000:03:00.0` or
 `03:00.0`) or by its vendor and device ID (`1002:744c`). An ID picks the first
@@ -108,6 +110,13 @@ Without `gpus`, cards that report no temperature (virtual displays, server
 management chips) are left out, and a card whose sensors disappear drops out
 of the list. A card listed in `gpus` always keeps its row, showing
 `not available` with the reason in the hover text when it cannot be read.
+
+With `gpuSsh` set, the cards are read from that machine instead: the Gateway
+runs one `ssh <target> sh -s` round trip per read, which dumps its display
+cards' hwmon sensors and its `amdgpu.ids` name list. The target must be
+reachable key-only (`BatchMode`), as in `~/.ssh/config`. Model names come from
+the remote machine's AMD list; NVIDIA cards there show a row without a
+temperature, because `nvidia-smi` only runs on the Gateway machine.
 
 ## How it works
 
@@ -196,7 +205,9 @@ npm test
 - Two environment variables on the Gateway process are for tests only:
   `LOCAL_MODEL_STATS_ROOT` stands in for `/` when finding sysfs and the name
   lists, and `LOCAL_MODEL_STATS_NVIDIA_SMI` replaces the `nvidia-smi` command.
-  `LOCAL_MODEL_STATS_METRICS_URL` overrides `metricsUrl`.
+  `LOCAL_MODEL_STATS_METRICS_URL` overrides `metricsUrl`, and
+  `LOCAL_MODEL_STATS_GPU_SSH` / `LOCAL_MODEL_STATS_SSH` override `gpuSsh` and
+  `sshCommand`.
 
 ## License
 
