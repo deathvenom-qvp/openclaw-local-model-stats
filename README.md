@@ -47,20 +47,33 @@ Chats on other providers are unchanged, and nothing is read for them.
 ## Install
 
 ```sh
-openclaw plugins install git:github.com/deathvenom-qvp/openclaw-local-model-stats --accept-capabilities
+openclaw plugins install git:github.com/deathvenom-qvp/openclaw-local-model-stats@v0.2.0 --force --accept-capabilities
 ```
 
-Then restart the Gateway and reload the webchat page. The repository includes
-the built plugin, so no build step is needed. Add `@v0.2.0` to the address to
-install a particular release.
+OpenClaw warns before installing a plugin from outside ClawHub. In a terminal
+it asks whether to continue; `--force` confirms instead, and scripts and agents
+need it. Review the source before confirming. The repository includes the built
+plugin, so no build step is needed. Without `@v0.2.0` you get the newest
+`main` instead of the release.
 
-Then name the providers whose chats should show the rows (see below). Only
-`vllm` is set by default.
+Then set `providers` to the providers whose chats should show the rows (see
+[Settings](#settings)); only `vllm` is set by default. With the Gateway
+running, the plugin starts at once; otherwise at the Gateway's next start.
+Reload the webchat page to see the rows.
 
 ## Settings
 
-All optional, under `plugins.entries.local-model-stats.config`. Changes need a
-Gateway restart.
+All optional, under `plugins.entries.local-model-stats.config`. For example:
+
+```sh
+openclaw config set plugins.entries.local-model-stats.config.providers '["vllm", "my-server"]'
+openclaw config set plugins.entries.local-model-stats.config.gpus '[{"pci": "03:00.0", "label": "Model card"}]'
+```
+
+In OpenClaw's default reload mode, changes apply without a Gateway restart:
+OpenClaw reloads the plugin with the new settings. The webchat reads
+`providers`, and whether to show the speed row, once per page, so reload the
+page afterwards.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -71,7 +84,8 @@ Gateway restart.
 Each `gpus` entry names a card by its PCI address (`0000:03:00.0` or
 `03:00.0`) or by its vendor and device ID (`1002:744c`). An ID picks the first
 card with it, so listing an ID twice shows two such cards. `label` is the row
-name; without it the row is named after the card's model. For example:
+name; without it the row is named after the card's model. In
+`openclaw.json` the settings look like this:
 
 ```json5
 "local-model-stats": {

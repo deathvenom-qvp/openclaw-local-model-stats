@@ -89,7 +89,7 @@ export function installPopover(host: ControlUiHost): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retired = false;
 
-  /** The settings never change while the Gateway runs. */
+  /** Read once per page: after a settings change the page needs a reload, as the README says. */
   const learnProviders = async () => {
     if (providers || asking) return;
     asking = true;
