@@ -24,7 +24,8 @@ Chats on other providers are unchanged, and nothing is read for them.
 - OpenClaw 2026.12.5 or newer (tested with 2026.12.8 and 2026.12.14).
 - A Gateway running on Linux, on the machine that has the graphics cards. The
   temperatures come from that machine's `/sys`, so a Gateway on another
-  machine sees none of its cards.
+  machine sees none of its cards, unless `gpuSsh` points it at the machine
+  that has them (see below).
 - Supported cards:
   - **AMD** (`amdgpu` driver): edge, junction (hotspot) and memory sensors.
   - **NVIDIA** with NVIDIA's driver: core temperature, and memory temperature
@@ -81,7 +82,6 @@ page afterwards.
 | `metricsUrl` | `http://127.0.0.1:8000/metrics` | The model server's metrics. `""` hides the speed row. |
 | `gpus` | every card that reports a temperature | The cards to show, in this order, each as `{ "pci": ..., "label": ... }`. |
 | `gpuSsh` | `""` | Read the cards over SSH from this machine (an SSH host or `user@host`) instead of the Gateway's own, for when the cards live elsewhere. |
-| `sshCommand` | `"ssh"` | The ssh command used for `gpuSsh`. |
 
 Each `gpus` entry names a card by its PCI address (`0000:03:00.0` or
 `03:00.0`) or by its vendor and device ID (`1002:744c`). An ID picks the first
@@ -202,12 +202,11 @@ npm test
   `BROWSER=<path>` picks the browser (default: Brave, Chrome or Chromium),
   `OPENCLAW_DIR=<dir>` the OpenClaw to test against, `KEEP_SHOTS=<dir>` keeps
   the screenshots and `KEEP_LOG=<file>` the Gateway log.
-- Two environment variables on the Gateway process are for tests only:
+- Three environment variables on the Gateway process are for tests only:
   `LOCAL_MODEL_STATS_ROOT` stands in for `/` when finding sysfs and the name
-  lists, and `LOCAL_MODEL_STATS_NVIDIA_SMI` replaces the `nvidia-smi` command.
-  `LOCAL_MODEL_STATS_METRICS_URL` overrides `metricsUrl`, and
-  `LOCAL_MODEL_STATS_GPU_SSH` / `LOCAL_MODEL_STATS_SSH` override `gpuSsh` and
-  `sshCommand`.
+  lists, `LOCAL_MODEL_STATS_NVIDIA_SMI` replaces the `nvidia-smi` command and
+  `LOCAL_MODEL_STATS_SSH` the `ssh` command.
+  `LOCAL_MODEL_STATS_METRICS_URL` overrides `metricsUrl`.
 
 ## License
 

@@ -9,7 +9,7 @@ export type Settings = {
   gpus: GpuChoice[];
   /** Read the cards over SSH from this machine instead of the Gateway's own. Empty reads locally. */
   gpuSsh: string;
-  /** The ssh command used for gpuSsh. */
+  /** The ssh command used for gpuSsh. Only tests change this. */
   ssh: string;
   /** Stands in for `/` when finding sysfs and the name lists. Only tests change this. */
   root: string;
@@ -41,7 +41,7 @@ export const DEFAULT_METRICS_URL = "http://127.0.0.1:8000/metrics";
 const METRICS_TIMEOUT_MS = 2000;
 
 export function readSettings(config: unknown, env: NodeJS.ProcessEnv = process.env): Settings {
-  const given = (config ?? {}) as { providers?: unknown; metricsUrl?: unknown; gpus?: unknown; gpuSsh?: unknown; sshCommand?: unknown };
+  const given = (config ?? {}) as { providers?: unknown; metricsUrl?: unknown; gpus?: unknown; gpuSsh?: unknown };
   const text = (value: unknown, fallback: string) => (typeof value === "string" && value.trim() ? value.trim() : fallback);
   const providers = Array.isArray(given.providers) ? given.providers.filter((item): item is string => typeof item === "string") : DEFAULT_PROVIDERS;
   const gpus = (Array.isArray(given.gpus) ? given.gpus : []).flatMap((item): GpuChoice[] => {
@@ -55,8 +55,8 @@ export function readSettings(config: unknown, env: NodeJS.ProcessEnv = process.e
     // An empty address is kept: it turns the speed row off.
     metricsUrl: text(env.LOCAL_MODEL_STATS_METRICS_URL, typeof given.metricsUrl === "string" ? given.metricsUrl.trim() : DEFAULT_METRICS_URL),
     gpus,
-    gpuSsh: text(env.LOCAL_MODEL_STATS_GPU_SSH, typeof given.gpuSsh === "string" ? given.gpuSsh.trim() : ""),
-    ssh: text(env.LOCAL_MODEL_STATS_SSH, typeof given.sshCommand === "string" && given.sshCommand.trim() ? given.sshCommand.trim() : "ssh"),
+    gpuSsh: typeof given.gpuSsh === "string" ? given.gpuSsh.trim() : "",
+    ssh: text(env.LOCAL_MODEL_STATS_SSH, "ssh"),
     root: text(env.LOCAL_MODEL_STATS_ROOT, "/"),
     nvidiaSmi: text(env.LOCAL_MODEL_STATS_NVIDIA_SMI, "nvidia-smi"),
   };

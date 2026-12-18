@@ -157,6 +157,20 @@ async function lookUpModels(root: string, wanted: { vendor: string; device: stri
   return found;
 }
 
+/** The chosen cards, in the chosen order. An ID takes the first card with it that an earlier entry did not take, so listing it twice shows two such cards. */
+function pickCards<C extends { address: string; vendor: string; device: string }>(cards: C[], gpus: GpuChoice[], where: string): { card: C | null; choice: GpuChoice; problem?: string }[] {
+  const taken = new Set<C>();
+  return gpus.map((choice) => {
+    const address = normalAddress(choice.pci);
+    const id = DEVICE_ID.exec(choice.pci.trim().toLowerCase());
+    if (!address && !id) return { card: null, choice, problem: `"${choice.pci}" is neither a PCI address like 0000:03:00.0 nor an ID like 1002:744c` };
+    const card = cards.find((other) => (address ? other.address === address : !taken.has(other) && other.vendor === id?.[1] && other.device === id?.[2]));
+    if (!card) return { card: null, choice, problem: `No card ${choice.pci} ${where}` };
+    taken.add(card);
+    return { card, choice };
+  });
+}
+
 /** Row names: the chosen label, else the model, else the address. Cards of one model are numbered in PCI order. */
 function labelsOf(rows: { label?: string; model: string | null; address: string | null; pci?: string }[]): string[] {
   const names = rows.map((row) => row.label ?? row.model ?? `GPU ${row.address?.replace(/^0000:/u, "") ?? row.pci ?? ""}`.trim());
@@ -174,8 +188,10 @@ function labelsOf(rows: { label?: string; model: string | null; address: string 
 
 /**
  * The remote machine's dump: one CARD line per display device, one TEMP line
- * per hwmon sensor, and IDS lines from amdgpu.ids for the model names.
- * `-` stands in for an empty field so every line splits into fixed columns.
+ * per hwmon sensor (label last, as it may hold spaces), and IDS lines from
+ * amdgpu.ids for the model names. `-` stands in for an empty field or a value
+ * not read, so every line splits into fixed columns. A sleeping card's sensors
+ * are listed but not read, so it is not woken.
  */
 const REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
   [ -e "$d/class" ] || continue
@@ -191,7 +207,8 @@ const REMOTE_DUMP = `for d in /sys/bus/pci/devices/*; do
       [ -f "$t" ] || continue
       n=\${t##*temp}; n=\${n%%_*}
       lbl=$(cat "$hw/temp\${n}_label" 2>/dev/null); lbl=\${lbl:--}
-      echo "TEMP $a $n $lbl $(cat "$t" 2>/dev/null)"
+      v=-; [ "$st" = suspended ] || v=$(cat "$t" 2>/dev/null); v=\${v:--}
+      echo "TEMP $a $n $v $lbl"
     done
   done
 done
@@ -209,10 +226,11 @@ export function parseRemoteDump(text: string): { cards: RemoteCard[]; names: Map
     if (parts[0] === "CARD" && parts.length === 7) {
       const [, address, vendor, device, revision, driver, status] = parts;
       cards.set(address, { address: normalAddress(address) ?? address.toLowerCase(), vendor: hexOf(vendor), device: hexOf(device), revision: hexOf(revision), driver: driver === "-" ? "" : driver, status, sensors: [] });
-    } else if (parts[0] === "TEMP" && parts.length === 5) {
-      const [, address, index, label, value] = parts;
+    } else if (parts[0] === "TEMP" && parts.length >= 5) {
+      const [, address, index, value, ...words] = parts;
       const card = cards.get(address);
       if (card) {
+        const label = words.join(" ");
         const key = label.toLowerCase();
         card.sensors.push({ label: SENSOR_NAMES[key] ?? (label === "-" ? `Sensor ${index}` : key.charAt(0).toUpperCase() + key.slice(1)), value });
       }
@@ -236,29 +254,18 @@ async function readRemote(options: GpuOptions): Promise<Gpu[]> {
       { maxBuffer: 1 << 18, timeout: REMOTE_TIMEOUT_MS, windowsHide: true },
       (error, out, err) => {
         if (!error) return resolve(String(out));
-        const said = `${out}\n${err}`.split("\n").map((line) => line.trim()).find(Boolean);
-        reject(new Error(`ssh ${target}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "ssh is not installed" : (said ?? error.message)}`));
+        // ssh puts its reason last on stderr, after any warnings; stdout is the remote dump, never an error.
+        const said = String(err).split("\n").map((line) => line.trim()).filter(Boolean).pop();
+        const why = (error as NodeJS.ErrnoException).code === "ENOENT" ? "ssh is not installed" : error.killed ? `no answer in ${REMOTE_TIMEOUT_MS / 1000} s` : (said ?? error.message);
+        reject(new Error(`ssh ${target}: ${why}`));
       },
     );
-    child.stdin?.end(REMOTE_DUMP);
+    // An ssh that quits before reading the dump fails this write (EPIPE); its exit, above, already says why.
+    child.stdin?.on("error", () => undefined).end(REMOTE_DUMP);
   });
   const { cards: found, names } = parseRemoteDump(stdout);
-  type Entry = { card: RemoteCard | null; problem?: string };
-  let entries: Entry[];
-  if (options.gpus.length === 0) {
-    entries = found.filter((card) => card.sensors.length > 0 || card.driver === "nvidia").map((card) => ({ card }));
-  } else {
-    const taken = new Set<string>();
-    entries = options.gpus.map((choice): Entry => {
-      const address = normalAddress(choice.pci);
-      const id = DEVICE_ID.exec(choice.pci.trim().toLowerCase());
-      if (!address && !id) return { card: null, problem: `"${choice.pci}" is neither a PCI address like 0000:03:00.0 nor an ID like 1002:744c` };
-      const card = found.find((other) => (address ? other.address === address : !taken.has(other.address) && other.vendor === id?.[1] && other.device === id?.[2]));
-      if (!card) return { card: null, problem: `No card ${choice.pci} on ${target}` };
-      taken.add(card.address);
-      return { card };
-    });
-  }
+  const entries: { card: RemoteCard | null; choice?: GpuChoice; problem?: string }[] =
+    options.gpus.length > 0 ? pickCards(found, options.gpus, `on ${target}`) : found.filter((card) => card.sensors.length > 0 || card.driver === "nvidia").map((card) => ({ card }));
   const rows = entries.map(({ card, problem }): Omit<Gpu, "label"> => {
     if (!card) return { address: null, model: null, hottest: null, sensors: [], asleep: false, error: problem };
     const base = { address: card.address, model: names.get(`${card.device}:${card.revision}`) ?? null, hottest: null, sensors: [] as Sensor[], asleep: false };
@@ -276,20 +283,8 @@ async function readRemote(options: GpuOptions): Promise<Gpu[]> {
     if (!error && values.length === 0) error = "Its sensors could not be read";
     return { ...base, sensors, hottest: values.length > 0 ? Math.max(...values) : null, ...(error ? { error } : {}) };
   });
-  const labels = labelsOf(rows.map((row, index) => ({ ...row, label: options.gpus[index]?.label, pci: options.gpus[index]?.pci })));
+  const labels = labelsOf(rows.map((row, index) => ({ ...row, label: entries[index].choice?.label, pci: entries[index].choice?.pci })));
   return rows.map((row, index) => ({ ...row, label: labels[index] }));
-}
-
-/** Remote reads share one in-flight SSH: a slow machine must not pile up sessions. */
-function remoteReader(options: GpuOptions): () => Promise<Gpu[]> {
-  let running: Promise<Gpu[]> | undefined;
-  return async () => {
-    if (running) return running;
-    running = readRemote(options).finally(() => {
-      running = undefined;
-    });
-    return running;
-  };
 }
 
 /**
@@ -297,7 +292,8 @@ function remoteReader(options: GpuOptions): () => Promise<Gpu[]> {
  * appear or lose their driver are noticed; model names are looked up once per card.
  */
 export function gpuReader(options: GpuOptions): () => Promise<Gpu[]> {
-  if (options.gpuSsh) return remoteReader(options);
+  // One SSH at a time already: the Gateway method shares one read among its callers, and a read ends when ssh does.
+  if (options.gpuSsh) return () => readRemote(options);
   const models = new Map<string, string | null>();
   /** A nvidia-smi that has not exited. Another is not started next to it: a stuck driver would pile them up. */
   let smiRunning: ChildProcess | undefined;
@@ -325,23 +321,7 @@ export function gpuReader(options: GpuOptions): () => Promise<Gpu[]> {
 
   async function read(): Promise<Gpu[]> {
     const cards = await listCards(options.root);
-    type Entry = { card: Card | null; choice?: GpuChoice; problem?: string };
-    let entries: Entry[];
-    if (options.gpus.length === 0) {
-      entries = cards.map((card) => ({ card }));
-    } else {
-      const taken = new Set<Card>();
-      entries = options.gpus.map((choice): Entry => {
-        const address = normalAddress(choice.pci);
-        const id = DEVICE_ID.exec(choice.pci.trim().toLowerCase());
-        if (!address && !id) return { card: null, choice, problem: `"${choice.pci}" is neither a PCI address like 0000:03:00.0 nor an ID like 1002:744c` };
-        // An ID takes the first card with it that an earlier entry did not take, so listing it twice shows two such cards.
-        const card = cards.find((other) => (address ? other.address === address : !taken.has(other) && other.vendor === id?.[1] && other.device === id?.[2]));
-        if (!card) return { card: null, choice, problem: `No card ${choice.pci} in this machine` };
-        taken.add(card);
-        return { card, choice };
-      });
-    }
+    const entries: { card: Card | null; choice?: GpuChoice; problem?: string }[] = options.gpus.length > 0 ? pickCards(cards, options.gpus, "in this machine") : cards.map((card) => ({ card }));
 
     const looked = await Promise.all(
       entries.map(async (entry) => {

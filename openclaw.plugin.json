@@ -48,11 +48,6 @@
         "type": "string",
         "default": "",
         "description": "Read the cards over SSH from this machine (an SSH host or user@host) instead of the Gateway's own, for when the cards live elsewhere. Empty reads the Gateway machine."
-      },
-      "sshCommand": {
-        "type": "string",
-        "default": "ssh",
-        "description": "The ssh command used for gpuSsh."
       }
     }
   },

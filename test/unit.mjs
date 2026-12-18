@@ -136,6 +136,46 @@ await metrics.down(); r = await m.get();
 check("both missing: both reasons", r.ok === true && r.speed === null && /^speed: .*; gpu: No graphics card/.test(r.error), r.error);
 await metrics.up(); machine = fakeMachine(machine.root);
 
+// gpuSsh: a fake ssh runs the real dump against the fake machine, through a cat that logs what it reads.
+const bin = W + "/unit/bin"; fs.mkdirSync(bin, { recursive: true });
+fs.writeFileSync(bin + "/cat", `#!/bin/sh\necho "$*" >> "${W}/unit/cat.log"\nexec /bin/cat "$@"\n`, { mode: 0o755 });
+const fakeSsh = W + "/unit/ssh";
+fs.writeFileSync(fakeSsh, `#!/bin/sh
+case "$7" in
+  gpubox) sed 's#/sys/#${machine.root}/sys/#g; s#/usr/share/#${machine.root}/usr/share/#g' > "$0.dump"; export PATH="${bin}:$PATH"; exec sh "$0.dump" ;;
+  slowbox) echo "CARD 0000:03:00.0 0x1002 0x744c 0xc8 amdgpu active"; exec sleep 7 ;;
+  gonebox) exit 255 ;;
+  *) printf "Warning: Permanently added '%s' (ED25519) to the list of known hosts.\\nopenclaw@%s: Permission denied (publickey).\\n" "$7" "$7" >&2; exit 255 ;;
+esac
+`, { mode: 0o755 });
+const remote = (config = {}, ssh = fakeSsh) => load({ metricsUrl: metrics.url, gpuSsh: "gpubox", ...config }, { LOCAL_MODEL_STATS_SSH: ssh });
+const nvRemote = { address: NV, label: "GPU 01:00.0", model: null, hottest: null, sensors: [], asleep: false, error: "Its driver is nvidia, and nvidia-smi only runs on the Gateway machine" };
+r = await remote().get();
+check("gpuSsh: the other machine's cards, named from its AMD list", same(r.gpus, [nvRemote, amdCard()]) && r.speed?.average === 181.8, show(r));
+fs.writeFileSync(machine.amd.folder + "/temp2_input", "\n"); r = await remote().get();
+check("  an unreadable sensor shows as missing", same(card(r, AMD)?.sensors, [{ label: "Edge", value: 71 }, { label: "Junction", value: null }, { label: "Memory", value: 84 }]), show(card(r, AMD)));
+for (const n of [1, 3]) fs.writeFileSync(machine.amd.folder + `/temp${n}_input`, "\n");
+r = await remote().get();
+check("  no value readable: the card stays, and says why", card(r, AMD)?.hottest === null && card(r, AMD).error === "Its sensors could not be read", show(r.gpus));
+machine.amd.set(71, 92, 84); machine.amd.sleep(true); fs.rmSync(W + "/unit/cat.log", { force: true }); r = await remote().get(); machine.amd.sleep(false);
+const catted = fs.readFileSync(W + "/unit/cat.log", "utf8");
+check("  a card powered down: asleep, and its sensors are not read", same(card(r, AMD), amdCard({ hottest: null, sensors: [], asleep: true })) && !/hwmon4\/temp\d+_input/.test(catted), `${show(card(r, AMD))} ${catted.match(/\S*_input/g)}`);
+r = await remote({ gpus: [{ pci: "03:00.0", label: "XTX" }, { pci: "10de:2204" }] }).get();
+check("  chosen cards: in order, a missing one says where it looked", same(r.gpus.map((gpu) => [gpu.address, gpu.label, gpu.hottest, gpu.error]), [[AMD, "XTX", 92, undefined], [null, "GPU 10de:2204", null, "No card 10de:2204 on gpubox"]]), show(r.gpus));
+r = await remote({ gpuSsh: "lockedbox" }).get();
+check("  ssh refused: ssh's own reason, not its warning", r.gpuError === "ssh lockedbox: openclaw@lockedbox: Permission denied (publickey)." && r.speed?.average === 181.8, show(r));
+t = Date.now(); r = await remote({ gpuSsh: "slowbox" }).get(); took = Date.now() - t;
+check("  no answer: given up after 5 s, and said so", r.gpuError === "ssh slowbox: no answer in 5 s" && took < 6500, `${took} ms ${show(r)}`);
+r = await remote({}, W + "/no-such-ssh").get();
+check("  ssh not installed: said so", r.gpuError === "ssh gpubox: ssh is not installed", show(r));
+// ssh that quits before reading the dump makes writing it fail (EPIPE); unhandled, that error would end the Gateway.
+const uncaught = []; const onUncaught = (error) => uncaught.push(error.code ?? error.message);
+process.on("uncaughtException", onUncaught);
+const gone = remote({ gpuSsh: "gonebox" });
+for (let i = 0; i < 60; i++) await gone.get();
+await pause(100); process.off("uncaughtException", onUncaught);
+check("  ssh that quits before reading: no uncaught error", uncaught.length === 0, show(uncaught));
+
 check("providers default to vllm, speed on", same(await load(undefined).settings(), { ok: true, providers: ["vllm"], speed: true }));
 check("providers setting is used", same(await load({ providers: ["My-Server", " ollama "] }).settings(), { ok: true, providers: ["my-server", "ollama"], speed: true }));
 let hits = metrics.state.hits; const off = load({ metricsUrl: "" }); r = await off.get();
